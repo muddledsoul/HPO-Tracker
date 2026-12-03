@@ -11,6 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="HPO">
 <meta name="theme-color" content="#E6E9E7">
 <link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" type="image/png" href="icon.png">
 <link href="lib/fonts.css" rel="stylesheet">
 <style>
 :root{
@@ -111,7 +112,8 @@ p.help{color:var(--ink2);font-size:15px;margin:4px 0 10px}
 textarea.io{width:100%;min-height:90px;font:13px monospace;border:2px solid var(--line);border-radius:var(--r);padding:8px}
 
 .gate{position:fixed;inset:0;background:var(--ink);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;z-index:99;font-family:inherit}
-.gate h1{font-size:40px;font-weight:800;margin:0 0 4px;letter-spacing:-.01em}
+.gate h1{font-size:22px;font-weight:800;margin:6px 0 4px;letter-spacing:.22em;text-transform:uppercase}
+.hpomark{display:block;flex:none}
 .gate p{color:#B9C3BF;margin:0 0 20px}
 .gate input{width:100%;max-width:320px;padding:14px;border-radius:6px;border:2px solid #4A5753;background:#fff;color:var(--ink);font-size:20px;font-weight:600;text-align:center}
 .gate button{margin-top:12px;width:100%;max-width:320px;padding:14px;border-radius:6px;background:var(--accent);color:#fff;font-weight:800;font-size:18px}
@@ -341,7 +343,7 @@ textarea.io{width:100%;min-height:90px;font:13px monospace;border:2px solid var(
 </style>
 </head>
 <body>
-<div class="gate" id="gate"><h1>HPO</h1><p>Enter password</p><form onsubmit="return unlock(event)"><input id="pw" type="password" autocomplete="current-password" autofocus><button type="submit">Unlock</button></form><div class="err" id="pwerr"></div><div class="install" id="install"><b>Add to your home screen</b><span><i>iPhone</i> Open in Safari → tap Share (box with arrow) → Add to Home Screen → Add.</span><span><i>Android</i> Open in Chrome → ⋮ menu → Add to Home screen (or Install app) → Add.</span></div></div>
+<div class="gate" id="gate"><svg class="hpomark" role="img" aria-label="HPO" viewBox="0 0 512 512" width="148" height="148"><mask id="hm-gate"><rect width="512" height="512" fill="#fff"/><rect x="0" y="196" width="512" height="120" fill="#000"/></mask><g mask="url(#hm-gate)" fill="none"><circle cx="256" cy="256" r="178" stroke="#F4F6F5" stroke-width="30"/><circle cx="256" cy="256" r="134" stroke="#F06A1F" stroke-width="10"/></g><rect x="78" y="250" width="356" height="12" rx="6" fill="#3A4A45"/><text x="256" y="298" text-anchor="middle" font-family="Barlow Semi Condensed, Arial Narrow, sans-serif" font-weight="800" font-size="132" letter-spacing="4" fill="#F4F6F5">HPO</text></svg><h1 class="gatename">Tracker</h1><p>Enter password</p><form onsubmit="return unlock(event)"><input id="pw" type="password" autocomplete="current-password" autofocus><button type="submit">Unlock</button></form><div class="err" id="pwerr"></div><div class="install" id="install"><b>Add to your home screen</b><span><i>iPhone</i> Open in Safari → tap Share (box with arrow) → Add to Home Screen → Add.</span><span><i>Android</i> Open in Chrome → ⋮ menu → Add to Home screen (or Install app) → Add.</span></div></div>
 <div id="app"></div>
 <div class="sheet" id="sheet" onclick="if(event.target===this)this.classList.remove('open')"></div>
 <nav class="tabs" id="tabs"></nav>
@@ -557,7 +559,7 @@ const PACE = {
 };
 
 /* ============================ STATE / STORAGE ============================ */
-const KEY='hpo-tracker-v1'; const APP_VERSION='1.57';
+const KEY='hpo-tracker-v1'; const APP_VERSION='1.58';
 let S = {prog:'hpo',h:{days:{},m:1,d:1},l:{log:[],pain:null,area:null},ne:{days:{},d:1},ka:{days:{},d:1},free:[],run:{setup:null,log:{},w:1,races:[]},plan:'4',week:1,day:1,tab:'train',sessions:{},runs:{},tests:[],unit:'lb',startDate:null};
 let storageOK=false, saveT=null;
 async function load(){
@@ -1438,7 +1440,7 @@ function vHome(){
   const total=[...Array(24)].reduce((a,_,i)=>a+days(planFor(i+1)),0);
   const done=Object.values(S.sessions).filter(x=>x.done).length;
   const nx=nextWorkout(), pct=Math.round(done/total*100);
-  let h=`<div class="home"><h1 class="motto">Don't Be<br>a Bitch</h1><p class="sub">Your programs</p>`;
+  let h=`<div class="home"><div style="margin:0 0 14px -6px">${hpoMark(84,false)}</div><h1 class="motto">Don't Be<br>a Bitch</h1><p class="sub">Your programs</p>`;
   PROGRAMS.forEach(pr=>{
     if(pr.id==='run'){ const st=S.run.setup; if(!st){ h+=`<button class="pcard" onclick="rGo();save();render();window.scrollTo(0,0)"><span class="pn">${pr.name}</span><span class="pd">${pr.desc}</span><span class="pnx">Build a plan →</span></button>`; return; } const p=rPlan(st), rd=Object.values(S.run.log).filter(x=>x.done).length, rt=p.n*st.days, rn=rNext(), rp=Math.round(rd/rt*100), ready=rReadiness(st);
       h+=`<button class="pcard" onclick="rGo();save();render();window.scrollTo(0,0)"><span class="pn">${pr.name}</span><span class="pd">${R_GOALS[st.goal].n} · ${p.n} weeks · ${st.race?'race '+fmtDate(st.race+'T12:00:00'):'ready ~'+fmtDate(ready.toISOString())} · predicted ${fmtClock(predictSec(st.vdot,R_GOALS[st.goal].dist))}</span><span class="bar"><i style="width:${rp}%"></i></span><span class="pm">${rd} / ${rt} runs · ${rp}%</span><span class="pnx">Up next: Week ${rn.w} — ${esc(p.weeks[rn.w-1].days[rn.d].t)} →</span></button>`; return; }
@@ -1618,7 +1620,7 @@ function vMore(){
   h+=fbMore();
   h+=`<h2 class="sec">Lock</h2><button class="btn ghost" onclick="lock()">Lock app (ask for password again)</button>
 <h2 class="sec">Reset</h2><button class="btn danger" style="width:auto" onclick="if(confirm('Delete all logged sessions, runs, tests, 4 Horsemen days and medical / PT issues?')){S.sessions={};S.runs={};S.tests=[];S.h={days:{},m:1,d:1};S.l={log:[],pain:null,area:null};S.ne={days:{},d:1};S.ka={days:{},d:1};S.free=[];S.run={setup:null,log:{},w:1,races:[]};S.med={issues:[],cur:null};idbClear().catch(()=>{});save();render();}">Delete all data</button>`;
-  h+=`<h2 class="sec">About</h2><p class="help">Version ${APP_VERSION}${window.HPO_NATIVE?' · installed app':''}. <button class="segbtn" onclick="checkUpdate()">Check for update</button><br>24-week program: 4 phases × 6 weeks, three training-day plans plus the ESD running calendar. Blocks are supersets. Show up healthy.</p>`;
+  h+=`<h2 class="sec">About</h2><div style="margin:0 0 8px -4px">${hpoMark(64,false)}</div><p class="help">Version ${APP_VERSION}${window.HPO_NATIVE?' · installed app':''}. <button class="segbtn" onclick="checkUpdate()">Check for update</button><br>24-week program: 4 phases × 6 weeks, three training-day plans plus the ESD running calendar. Blocks are supersets. Show up healthy.</p>`;
   return h;
 }
 /* ============================ FEEDBACK (report / request) ============================ */
@@ -1685,6 +1687,7 @@ async function fbAdmin(){ const tok=document.getElementById('fbTokIn').value.tri
   const ta=document.getElementById('fbBlobOut'); ta.value=blob; ta.style.display='block'; document.getElementById('fbCopyRow').style.display='flex'; document.getElementById('fbTokIn').value=''; document.getElementById('fbPwIn').value='';
   say('Connected on this phone. Send one test request from the form, then copy the code below and give it to Claude to switch it on for everyone.'); fbFlush(); }
 function fbCopy(){ const ta=document.getElementById('fbBlobOut'); const ok=()=>toast('Copied'); if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(ta.value).then(ok,()=>{ ta.select(); toast('Select and copy the text'); }); } else { ta.select(); toast('Select and copy the text'); } }
+function hpoMark(px,dark){ const ring=dark?'#F4F6F5':'#182320', bar=dark?'#3A4A45':'#AEB8B4', id='hm-'+(dark?'d':'l')+px; return `<svg class="hpomark" role="img" aria-label="HPO" viewBox="0 0 512 512" width="${px}" height="${px}"><mask id="${id}"><rect width="512" height="512" fill="#fff"/><rect x="0" y="196" width="512" height="120" fill="#000"/></mask><g mask="url(#${id})" fill="none"><circle cx="256" cy="256" r="178" stroke="${ring}" stroke-width="30"/><circle cx="256" cy="256" r="134" stroke="#F06A1F" stroke-width="10"/></g><rect x="78" y="250" width="356" height="12" rx="6" fill="${bar}"/><text x="256" y="298" text-anchor="middle" font-family="Barlow Semi Condensed, Arial Narrow, sans-serif" font-weight="800" font-size="132" letter-spacing="4" fill="${ring}">HPO</text></svg>`; }
 function checkUpdate(){ if(window.HPO_NATIVE){ if(!HPONative.updateCheck){ toast('This copy cannot update itself yet. Install the newest APK once, then this button does it.'); return; } if(GPS.on||TM.on){ toast('Finish the workout first, then update'); return; } toast('Checking for updates…'); HPONative.updateCheck(); return; } if(!('serviceWorker' in navigator)){ location.reload(); return; } navigator.serviceWorker.getRegistration().then(r=>{ if(!r){ location.reload(); return; } r.update().then(()=>{ setTimeout(()=>{ if(!window.__reloaded){ toast('Up to date'); } },2500); }); }); }
 // Installed app only: the phone reports back here while it checks, downloads and applies an update.
 window.hpoUpdate=function(u){ if(!u) return;
