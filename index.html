@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="HPO">
 <meta name="theme-color" content="#E6E9E7">
 <link rel="apple-touch-icon" href="icon.png">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="lib/fonts.css" rel="stylesheet">
 <style>
 :root{
   --bg:#E6E9E7; --panel:#F7F8F7; --ink:#182320; --ink2:#4A5753; --line:#C9CFCC;
@@ -345,6 +345,7 @@ textarea.io{width:100%;min-height:90px;font:13px monospace;border:2px solid var(
 <div class="sheet" id="sheet" onclick="if(event.target===this)this.classList.remove('open')"></div>
 <nav class="tabs" id="tabs"></nav>
 <div class="toast" id="toast"></div>
+<script src="native.js"></script>
 <script src="horsemen.js"></script>
 <script src="leopard.js"></script>
 <script src="noexcuses.js"></script>
@@ -555,14 +556,14 @@ const PACE = {
 };
 
 /* ============================ STATE / STORAGE ============================ */
-const KEY='hpo-tracker-v1'; const APP_VERSION='1.55';
+const KEY='hpo-tracker-v1'; const APP_VERSION='1.56';
 let S = {prog:'hpo',h:{days:{},m:1,d:1},l:{log:[],pain:null,area:null},ne:{days:{},d:1},ka:{days:{},d:1},free:[],run:{setup:null,log:{},w:1,races:[]},plan:'4',week:1,day:1,tab:'train',sessions:{},runs:{},tests:[],unit:'lb',startDate:null};
 let storageOK=false, saveT=null;
 async function load(){
   try{ const t=localStorage.getItem(KEY); if(t){ Object.assign(S,JSON.parse(t)); } localStorage.setItem(KEY+'-probe','1'); storageOK=true; }
   catch(e){ try{ const r=await window.storage.get(KEY,false); if(r&&r.value) Object.assign(S,JSON.parse(r.value)); storageOK=true; }catch(e2){ storageOK=false; } }
   if(!S.h) S.h={days:{},m:1,d:1}; if(!S.l) S.l={log:[],pain:null,area:null}; if(!S.ne) S.ne={days:{},d:1}; if(!S.ka) S.ka={days:{},d:1}; if(!S.free) S.free=[]; if(!S.run) S.run={setup:null,log:{},w:1,races:[]}; if(!S.med||!Array.isArray(S.med.issues)) S.med={issues:[],cur:null}; if(S.h.maxes){ S.maxes=S.maxes||{}; for(const k in S.h.maxes) if(!S.maxes[k]) S.maxes[k]={v:S.h.maxes[k],src:'tested'}; delete S.h.maxes; } goNext(); S.tab='home';
-  if('serviceWorker' in navigator){ try{ navigator.serviceWorker.register('sw.js').then(reg=>{ reg.update(); reg.addEventListener('updatefound',()=>{ const nw=reg.installing; nw&&nw.addEventListener('statechange',()=>{ if(nw.state==='activated'&&!window.__reloaded){ window.__reloaded=1; toast('Updating…'); setTimeout(()=>location.reload(),600); } }); }); }); }catch(e){} }
+  if('serviceWorker' in navigator&&!window.HPO_NATIVE){ try{ navigator.serviceWorker.register('sw.js').then(reg=>{ reg.update(); reg.addEventListener('updatefound',()=>{ const nw=reg.installing; nw&&nw.addEventListener('statechange',()=>{ if(nw.state==='activated'&&!window.__reloaded){ window.__reloaded=1; toast('Updating…'); setTimeout(()=>location.reload(),600); } }); }); }); }catch(e){} }
   if(navigator.storage&&navigator.storage.persist){ try{ navigator.storage.persist(); }catch(e){} }
   render(); fbFlush(); window.addEventListener('online',()=>fbFlush());
 }
@@ -1683,7 +1684,7 @@ async function fbAdmin(){ const tok=document.getElementById('fbTokIn').value.tri
   const ta=document.getElementById('fbBlobOut'); ta.value=blob; ta.style.display='block'; document.getElementById('fbCopyRow').style.display='flex'; document.getElementById('fbTokIn').value=''; document.getElementById('fbPwIn').value='';
   say('Connected on this phone. Send one test request from the form, then copy the code below and give it to Claude to switch it on for everyone.'); fbFlush(); }
 function fbCopy(){ const ta=document.getElementById('fbBlobOut'); const ok=()=>toast('Copied'); if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(ta.value).then(ok,()=>{ ta.select(); toast('Select and copy the text'); }); } else { ta.select(); toast('Select and copy the text'); } }
-function checkUpdate(){ if(!('serviceWorker' in navigator)){ location.reload(); return; } navigator.serviceWorker.getRegistration().then(r=>{ if(!r){ location.reload(); return; } r.update().then(()=>{ setTimeout(()=>{ if(!window.__reloaded){ toast('Up to date'); } },2500); }); }); }
+function checkUpdate(){ if(window.HPO_NATIVE){ toast('Installed app, version '+APP_VERSION+'. A newer version comes as a new APK.'); return; } if(!('serviceWorker' in navigator)){ location.reload(); return; } navigator.serviceWorker.getRegistration().then(r=>{ if(!r){ location.reload(); return; } r.update().then(()=>{ setTimeout(()=>{ if(!window.__reloaded){ toast('Up to date'); } },2500); }); }); }
 async function exportData(){ toast('Packing backup…'); const o=JSON.parse(JSON.stringify(S)); try{ o.photos=await idbAll(); }catch(e){ o.photos={}; } const t=JSON.stringify(o); try{ const b=new Blob([t],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='hpo-backup-'+new Date().toISOString().slice(0,10)+'.json'; document.body.appendChild(a); a.click(); a.remove(); toast(`Backup ready (${Object.keys(o.photos).length} photos)`); }catch(e){ const ta=document.getElementById('expText'); ta.style.display='block'; ta.value=t; ta.select(); toast('Select and copy the text'); } }
 function importFile(inp){ const f=inp.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ document.getElementById('impText').value=r.result; importData(); }; r.readAsText(f); }
 async function importData(){ try{ const o=JSON.parse(document.getElementById('impText').value); if(!o.sessions) throw 0; const ph=o.photos||{}; delete o.photos; Object.assign(S,o); let n=0; for(const k in ph){ try{ await idbPut(k,ph[k]); PH[k]=ph[k]; n++; }catch(e){} } save(); render(); toast('Restored'+(n?' with '+n+' photos':'')); }catch(e){ toast('That backup could not be read'); } }
