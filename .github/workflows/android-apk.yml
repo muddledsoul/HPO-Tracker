@@ -5,7 +5,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, android-apk]
+    branches: [main]
     paths:
       - 'index.html'
       - '*.js'
