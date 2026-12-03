@@ -28,6 +28,7 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 #app{max-width:640px;margin:0 auto;padding:0 14px 96px;position:relative}
+.gpscue{display:flex;align-items:center;gap:6px;margin:10px 0 2px;flex-wrap:wrap}.gpscue span{font-size:13px;font-weight:700;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em;margin-right:2px}.gpscue .chip{margin:0}
 .lockbtn{position:absolute;top:calc(8px + env(safe-area-inset-top));right:14px;z-index:5;display:inline-flex;align-items:center;gap:5px;border:2px solid var(--line);border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700;background:var(--panel);color:var(--ink2)}
 .lockbtn svg{width:12px;height:12px}
 .top{padding:18px 0 10px;display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
@@ -556,7 +557,7 @@ const PACE = {
 };
 
 /* ============================ STATE / STORAGE ============================ */
-const KEY='hpo-tracker-v1'; const APP_VERSION='1.56';
+const KEY='hpo-tracker-v1'; const APP_VERSION='1.57';
 let S = {prog:'hpo',h:{days:{},m:1,d:1},l:{log:[],pain:null,area:null},ne:{days:{},d:1},ka:{days:{},d:1},free:[],run:{setup:null,log:{},w:1,races:[]},plan:'4',week:1,day:1,tab:'train',sessions:{},runs:{},tests:[],unit:'lb',startDate:null};
 let storageOK=false, saveT=null;
 async function load(){
@@ -860,7 +861,7 @@ function runSegs(t){ let m; const T=t;
 function lSegs(m){ return /each side/i.test(m.dose)?[GS(m.n+' — left',120,'work','Left'),GS(m.n+' — right',120,'work','Right')]:[GS(m.n,120)]; }
 /* ============================ INTERVAL TIMER ENGINE ============================ */
 const TM={segs:[],i:0,left:0,el:0,total:0,on:false,key:'',day:0,iv:null,ac:null,log:[],pend:null};
-function tmTone(f,ms,when,vol,type){ try{ TM.ac=TM.ac||new (window.AudioContext||window.webkitAudioContext)(); if(TM.ac.state==='suspended') TM.ac.resume(); const o=TM.ac.createOscillator(), g=TM.ac.createGain(); o.type=type||'sine'; o.frequency.value=f; o.connect(g); g.connect(TM.ac.destination); const t=TM.ac.currentTime+(when||0); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(vol||0.5,t+0.015); g.gain.exponentialRampToValueAtTime(0.0001,t+ms/1000); o.start(t); o.stop(t+ms/1000+0.05); }catch(e){} }
+function tmTone(f,ms,when,vol,type){ if(window.HPO_RUN&&document.hidden){ try{ HPONative.tone(f,ms,Math.round((when||0)*1000),vol||0.5); return; }catch(e){} } try{ TM.ac=TM.ac||new (window.AudioContext||window.webkitAudioContext)(); if(TM.ac.state==='suspended') TM.ac.resume(); const o=TM.ac.createOscillator(), g=TM.ac.createGain(); o.type=type||'sine'; o.frequency.value=f; o.connect(g); g.connect(TM.ac.destination); const t=TM.ac.currentTime+(when||0); g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(vol||0.5,t+0.015); g.gain.exponentialRampToValueAtTime(0.0001,t+ms/1000); o.start(t); o.stop(t+ms/1000+0.05); }catch(e){} }
 function tmBeep(f,ms,when){ tmTone(f,ms,when,0.35); }
 // cues: tick = quiet 3-2-1; go = two rising tones; end = one long low tone; finish = three-note chime
 function tmCue(kind){ if(kind==='tick') tmTone(900,70,0,0.25); else if(kind==='go'){ tmTone(784,120,0,0.6,'triangle'); tmTone(1175,260,0.13,0.7,'triangle'); } else if(kind==='end'){ tmTone(392,520,0,0.6,'triangle'); } else if(kind==='rest'){ tmTone(523,160,0,0.45,'triangle'); tmTone(392,260,0.17,0.45,'triangle'); } else if(kind==='finish'){ tmTone(784,180,0,0.6,'triangle'); tmTone(988,180,0.2,0.6,'triangle'); tmTone(1319,600,0.4,0.7,'triangle'); } }
@@ -882,7 +883,7 @@ function tmPersist(){ if(!TM.day) return; const bonus=TM.key.startsWith('neb'); 
   if(day.test&&!bonus){ const keys=['pushup','squat','pull','plank']; x.test=x.test||{}; TM.log.forEach((e,n)=>{ const k=keys[n]; if(k&&e.r!=null&&(x.test[k]==null||x.test[k]==='')) x.test[k]=e.r; }); }
   else { const tot=TM.log.reduce((a,e)=>a+(e.r||0),0); if(tot&&(x.score==null||x.score===''||x.scoreAuto)){ x.score=tot; x.scoreAuto=true; } }
   if(!x.date) x.date=new Date().toISOString(); save(); }
-function tmTick(){ if(!TM.on) return; TM.left--; if(TM.segs[TM.i].l!=='Get ready') TM.el++; if(TM.left<=3&&TM.left>0) tmCue('tick');
+function tmTick(){ if(!TM.on) return; if(window.HPO_RUN){ const n=Date.now(); if(n-(TM.tickAt||0)<900) return; TM.tickAt=n; } TM.left--; if(TM.segs[TM.i].l!=='Get ready') TM.el++; if(TM.left<=3&&TM.left>0) tmCue('tick');
   if(TM.left<=0){ const fin=TM.segs[TM.i]; if(fin.k==='work'&&TM.day){ tmCommit(); const p=tmPresc(fin.l); TM.pend={l:fin.l,p,i:TM.i}; }
     TM.i++; if(TM.i>=TM.segs.length){ TM.on=false; clearInterval(TM.iv); TM.iv=null; tmCue('finish'); tmVib([300,100,300,100,600]); toast('Time. Done.'); tmPaint(); return; }
     TM.left=TM.segs[TM.i].s; const k=TM.segs[TM.i].k; if(k==='work') tmCue('go'); else if(k==='rest') tmCue('rest'); else tmCue('end'); tmVib(k==='rest'?[150]:[200,80,200]); }
@@ -1617,7 +1618,7 @@ function vMore(){
   h+=fbMore();
   h+=`<h2 class="sec">Lock</h2><button class="btn ghost" onclick="lock()">Lock app (ask for password again)</button>
 <h2 class="sec">Reset</h2><button class="btn danger" style="width:auto" onclick="if(confirm('Delete all logged sessions, runs, tests, 4 Horsemen days and medical / PT issues?')){S.sessions={};S.runs={};S.tests=[];S.h={days:{},m:1,d:1};S.l={log:[],pain:null,area:null};S.ne={days:{},d:1};S.ka={days:{},d:1};S.free=[];S.run={setup:null,log:{},w:1,races:[]};S.med={issues:[],cur:null};idbClear().catch(()=>{});save();render();}">Delete all data</button>`;
-  h+=`<h2 class="sec">About</h2><p class="help">Version ${APP_VERSION}. <button class="segbtn" onclick="checkUpdate()">Check for update</button><br>24-week program: 4 phases × 6 weeks, three training-day plans plus the ESD running calendar. Blocks are supersets. Show up healthy.</p>`;
+  h+=`<h2 class="sec">About</h2><p class="help">Version ${APP_VERSION}${window.HPO_NATIVE?' · installed app':''}. <button class="segbtn" onclick="checkUpdate()">Check for update</button><br>24-week program: 4 phases × 6 weeks, three training-day plans plus the ESD running calendar. Blocks are supersets. Show up healthy.</p>`;
   return h;
 }
 /* ============================ FEEDBACK (report / request) ============================ */
@@ -1684,7 +1685,19 @@ async function fbAdmin(){ const tok=document.getElementById('fbTokIn').value.tri
   const ta=document.getElementById('fbBlobOut'); ta.value=blob; ta.style.display='block'; document.getElementById('fbCopyRow').style.display='flex'; document.getElementById('fbTokIn').value=''; document.getElementById('fbPwIn').value='';
   say('Connected on this phone. Send one test request from the form, then copy the code below and give it to Claude to switch it on for everyone.'); fbFlush(); }
 function fbCopy(){ const ta=document.getElementById('fbBlobOut'); const ok=()=>toast('Copied'); if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(ta.value).then(ok,()=>{ ta.select(); toast('Select and copy the text'); }); } else { ta.select(); toast('Select and copy the text'); } }
-function checkUpdate(){ if(window.HPO_NATIVE){ toast('Installed app, version '+APP_VERSION+'. A newer version comes as a new APK.'); return; } if(!('serviceWorker' in navigator)){ location.reload(); return; } navigator.serviceWorker.getRegistration().then(r=>{ if(!r){ location.reload(); return; } r.update().then(()=>{ setTimeout(()=>{ if(!window.__reloaded){ toast('Up to date'); } },2500); }); }); }
+function checkUpdate(){ if(window.HPO_NATIVE){ if(!HPONative.updateCheck){ toast('This copy cannot update itself yet. Install the newest APK once, then this button does it.'); return; } if(GPS.on||TM.on){ toast('Finish the workout first, then update'); return; } toast('Checking for updates…'); HPONative.updateCheck(); return; } if(!('serviceWorker' in navigator)){ location.reload(); return; } navigator.serviceWorker.getRegistration().then(r=>{ if(!r){ location.reload(); return; } r.update().then(()=>{ setTimeout(()=>{ if(!window.__reloaded){ toast('Up to date'); } },2500); }); }); }
+// Installed app only: the phone reports back here while it checks, downloads and applies an update.
+window.hpoUpdate=function(u){ if(!u) return;
+  if(u.state==='error'){ toast(u.msg||'Could not check for updates'); return; }
+  if(u.state==='result'){ if(u.kind==='none'){ toast('Up to date — version '+APP_VERSION); return; }
+    const q=u.kind==='apk'?'Version '+u.version+' is ready. This one replaces the app itself, so Android will ask you to confirm the install. Your history and progress stay. Download it now?':'Version '+u.version+' is ready. Update now? Your history and progress stay.';
+    if(GPS.on||TM.on){ toast('Finish the workout first, then update'); return; }
+    if(confirm(q)){ toast('Downloading update…'); HPONative.updateApply(u.kind); } return; }
+  if(u.state==='progress'){ toast('Downloading update… '+u.pct+'%'); return; }
+  if(u.state==='install'){ toast('Opening the installer…'); return; }
+  if(u.state==='ready'){ toast('Updated. Restarting…'); Promise.resolve().then(()=>persist()).catch(()=>{}).then(()=>{ try{ HPONative.updateRestart(); }catch(e){ location.reload(); } }); } };
+// Installed app only: the run service ticks once a second so timers and pace checks keep time with the screen off.
+window.hpoBeat=function(){ try{ tmTick(); }catch(e){} try{ gpsTick(); }catch(e){} };
 async function exportData(){ toast('Packing backup…'); const o=JSON.parse(JSON.stringify(S)); try{ o.photos=await idbAll(); }catch(e){ o.photos={}; } const t=JSON.stringify(o); try{ const b=new Blob([t],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='hpo-backup-'+new Date().toISOString().slice(0,10)+'.json'; document.body.appendChild(a); a.click(); a.remove(); toast(`Backup ready (${Object.keys(o.photos).length} photos)`); }catch(e){ const ta=document.getElementById('expText'); ta.style.display='block'; ta.value=t; ta.select(); toast('Select and copy the text'); } }
 function importFile(inp){ const f=inp.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ document.getElementById('impText').value=r.result; importData(); }; r.readAsText(f); }
 async function importData(){ try{ const o=JSON.parse(document.getElementById('impText').value); if(!o.sessions) throw 0; const ph=o.photos||{}; delete o.photos; Object.assign(S,o); let n=0; for(const k in ph){ try{ await idbPut(k,ph[k]); PH[k]=ph[k]; n++; }catch(e){} } save(); render(); toast('Restored'+(n?' with '+n+' photos':'')); }catch(e){ toast('That backup could not be read'); } }
@@ -1697,6 +1710,7 @@ async function unlock(e){e.preventDefault();const v=document.getElementById('pw'
 function lock(){try{localStorage.removeItem(KEY+'-unlocked');if(FB_BLOB)localStorage.removeItem(KEY+'-fbtok');}catch(x){}location.reload();}
 (function(){try{const t=+localStorage.getItem(KEY+'-unlocked')||0;if(t&&Date.now()-t<2*3600*1000){localStorage.setItem(KEY+'-unlocked',String(Date.now()));document.getElementById('gate').remove();}}catch(x){}})();
 load();
+try{ if(window.HPO_NATIVE&&HPONative.bootOk) HPONative.bootOk(); }catch(e){}
 </script>
 </body>
 </html>

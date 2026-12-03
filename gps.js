@@ -21,6 +21,18 @@ function gpsHpoTarget(){ const m=GPS.key.match(/^w(\d+)\|(\d+)$/); if(!m) return
   if(ses.k==='Repeat'){ r=cell('Repeat intervals','800M',0.8); return rng(r[0],r[1],'Repeat'); }
   if(ses.k==='Speed'){ r=cell('Speed intervals','400M',0.4); return rng(r[0],r[1],'Speed'); }
   r=cell('Long slow distance','2 mi',3.218688); return rng(r[0],r[1],'Easy'); }
+// ---- audio cues: off / tone / spoken (S.gpsCue). Spoken uses the phone's own voice; if there is none it falls back to tones.
+function gpsCueMode(){ return S.gpsCue==='off'||S.gpsCue==='spoken'?S.gpsCue:'tone'; }
+function gpsSay(text){ try{ if(window.HPO_NATIVE&&window.HPONative&&HPONative.say) return !!HPONative.say(text); if('speechSynthesis' in window&&window.SpeechSynthesisUtterance){ const u=new SpeechSynthesisUtterance(text); u.rate=1.05; speechSynthesis.speak(u); return true; } }catch(e){} return false; }
+function gpsSpokenDur(ms){ const s=Math.round(ms/1000), m=Math.floor(s/60), r=s%60; return (m?m+(m===1?' minute':' minutes'):'')+(m&&r?' ':'')+(r||!m?r+(r===1?' second':' seconds'):''); }
+function gpsCue(kind){ const mode=gpsCueMode(); if(mode==='off') return;
+  if(mode==='spoken'){ let t=''; if(kind==='slow') t='Speed up'; else if(kind==='fast') t='Slow down'; else if(kind==='ok') t='On pace';
+    else if(kind==='split'){ const n=GPS.splits.length, sp=GPS.splits[n-1]-(n>1?GPS.splits[n-2]:0); t=(gpsU()==='mi'?'Mile ':'Kilometer ')+n+'. '+gpsSpokenDur(sp)+'.'; }
+    if(t&&gpsSay(t)) return; }
+  try{ if(kind==='split'){ tmTone(880,90,0,0.4,'triangle'); tmTone(880,90,0.15,0.4,'triangle'); } else if(kind==='slow'){ tmTone(523,110,0,0.5,'triangle'); tmTone(784,160,0.13,0.5,'triangle'); } else if(kind==='fast'){ tmTone(784,110,0,0.5,'triangle'); tmTone(523,160,0.13,0.5,'triangle'); } }catch(e){} }
+function gpsPrime(){ try{ if(gpsCueMode()==='spoken'&&!window.HPO_NATIVE&&'speechSynthesis' in window){ const u=new SpeechSynthesisUtterance(' '); u.volume=0; speechSynthesis.speak(u); } }catch(e){} } // browsers only allow speech after a tap
+function gpsCueSet(m){ S.gpsCue=m; save(); if(m==='tone') gpsCue('slow'); else if(m==='spoken'){ if(!gpsSay('Speed up')) toast('No voice on this phone, so cues will be tones'); } render(); }
+function gpsCueHtml(){ const m=gpsCueMode(); return `<div class="gpscue"><span>Pace cues</span>${[['off','Off'],['tone','Tone'],['spoken','Spoken']].map(([k,l])=>`<button class="chip ${m===k?'on':''}" onclick="gpsCueSet('${k}')">${l}</button>`).join('')}</div>`; }
 function gpsHav(a,b,c,d){ const R=6371008.8,r=Math.PI/180,x=(c-a)*r,y=(d-b)*r,h=Math.sin(x/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(y/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
 function gpsEl(){ return GPS.acc0+(GPS.on&&!GPS.paused?Date.now()-GPS.t0:0); }
 // ---- polyline (precision 5) so a saved track costs ~1-2 KB
@@ -44,25 +56,27 @@ function gpsEst5k(){ const d=GPS.dist/1000, t=gpsEl()/1000; if(d<0.3||t<60) retu
 // ---- fixes
 function gpsFix(pos){ const c=pos.coords; GPS.acc=c.accuracy; GPS.err=''; const la=c.latitude, lo=c.longitude; gpsDot(la,lo);
   if(!GPS.on||GPS.paused){ gpsPaint(); return; } if(c.accuracy>35){ gpsPaint(); return; }
-  const el=gpsEl(), n=GPS.pts.length, now=Date.now();
+  const now=pos.hpoT||Date.now(), n=GPS.pts.length, el=pos.hpoT?Math.max(n?GPS.pts[n-1][2]:0,Math.min(gpsEl(),GPS.acc0+(pos.hpoT-GPS.t0))):gpsEl();
   if(!n){ GPS.pts.push([la,lo,el,0,'wait']); GPS.lastFixAt=now; gpsDraw(); gpsPaint(); return; }
   const p=GPS.pts[n-1], d=gpsHav(p[0],p[1],la,lo), dt=Math.max(0.5,(el-p[2])/1000);
   if(d<3){ GPS.lastFixAt=now; return; } // standing still / jitter
   if(d/dt>9){ if(++GPS.rej<4) return; GPS.pts.push([la,lo,el,p[3],'wait']); GPS.rej=0; GPS.lastFixAt=now; gpsDraw(1); return; } // glitch jump: re-anchor without adding distance
   GPS.rej=0; const before=GPS.dist; GPS.dist+=d; GPS.lastFixAt=now; const pt=[la,lo,el,GPS.dist,'wait']; GPS.pts.push(pt);
-  const U=gpsUnitM(); while(GPS.dist>=(GPS.splits.length+1)*U){ const mark=(GPS.splits.length+1)*U; GPS.splits.push(Math.round(p[2]+(el-p[2])*((mark-before)/d))); try{ tmTone(880,90,0,0.4,'triangle'); tmTone(880,90,0.15,0.4,'triangle'); }catch(e){} }
+  const U=gpsUnitM(); while(GPS.dist>=(GPS.splits.length+1)*U){ const mark=(GPS.splits.length+1)*U; GPS.splits.push(Math.round(p[2]+(el-p[2])*((mark-before)/d))); gpsCue('split'); }
   GPS.cur=gpsCurPace(); pt[4]=GPS.st=gpsStatus(); gpsDraw(); gpsPaint(); }
-function gpsErr(e){ GPS.err=e.code===1?'Location is blocked. On iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or this app) → While Using, and turn on Precise Location.':e.code===3?'Still looking for a GPS signal — step outside, clear of buildings.':'GPS unavailable right now.'; gpsPaint(); }
-function gpsTick(){ if(!GPS.on) return; if(!GPS.paused){ const lp=GPS.pts[GPS.pts.length-1]; if(Date.now()-GPS.lastFixAt>8000||!lp||gpsEl()-lp[2]>8000) GPS.cur=null; const s=gpsStatus(); GPS.stN=s===GPS.st?GPS.stN+1:0; GPS.st=s;
-    if((s==='fast'||s==='slow')&&GPS.stN>=5&&Date.now()-GPS.lastCue>20000){ GPS.lastCue=Date.now(); try{ if(s==='slow'){ tmTone(523,110,0,0.5,'triangle'); tmTone(784,160,0.13,0.5,'triangle'); } else { tmTone(784,110,0,0.5,'triangle'); tmTone(523,160,0.13,0.5,'triangle'); } }catch(e){} }
+function gpsErr(e){ GPS.err=e.code===1&&window.HPO_NATIVE?'Location is blocked. On the phone: Settings → Apps → HPO Tracker → Permissions → Location → Allow while using, with Precise turned on.':e.code===2&&window.HPO_NATIVE?'Location is turned off on the phone. Turn it on in quick settings.':e.code===1?'Location is blocked. On iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or this app) → While Using, and turn on Precise Location.':e.code===3?'Still looking for a GPS signal — step outside, clear of buildings.':'GPS unavailable right now.'; gpsPaint(); }
+function gpsTick(){ if(!GPS.on) return; if(window.HPO_RUN){ const n=Date.now(); if(n-(GPS.tickAt||0)<900) return; GPS.tickAt=n; } if(!GPS.paused){ const lp=GPS.pts[GPS.pts.length-1]; if(Date.now()-GPS.lastFixAt>8000||!lp||gpsEl()-lp[2]>8000) GPS.cur=null; const s=gpsStatus(); GPS.stN=s===GPS.st?GPS.stN+1:0; GPS.st=s;
+    if((s==='fast'||s==='slow')&&GPS.stN>=5&&Date.now()-GPS.lastCue>20000){ GPS.lastCue=Date.now(); GPS.off=s; gpsCue(s); }
+    else if(s==='ok'&&GPS.off&&GPS.stN>=5){ GPS.off=''; if(gpsCueMode()==='spoken') gpsCue('ok'); }
     if(Math.round(gpsEl()/1000)%10===0) gpsStash(); }
+  if(window.HPO_RUN&&Math.round(gpsEl()/1000)%5===0){ try{ HPONative.runNote((GPS.dist/gpsUnitM()).toFixed(2)+' '+gpsU()+' · '+fmtDur(gpsEl())+' · '+gpsBanner().big.replace(/^[▲▼] /,'')); }catch(e){} }
   gpsPaint(); }
 async function gpsWake(){ try{ if('wakeLock' in navigator&&GPS.on&&!GPS.wake){ GPS.wake=await navigator.wakeLock.request('screen'); GPS.wake.addEventListener('release',()=>{ GPS.wake=null; }); } }catch(e){} }
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&GPS.on){ gpsWake(); gpsPaint(); } });
 function gpsWatch(){ if(GPS.watch!=null) return; GPS.watch=navigator.geolocation.watchPosition(gpsFix,gpsErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000}); }
 function gpsStart(key){ if(!('geolocation' in navigator)){ toast('This browser has no GPS access'); return; }
   if(GPS.key&&GPS.key!==key&&GPS.pts.length&&!confirm('Another GPS run is in progress. Discard it and start this one?')) return;
-  gpsHalt(); Object.assign(GPS,{key,on:true,paused:false,pts:[],dist:0,acc0:0,t0:Date.now(),splits:[],cur:null,st:'wait',stN:0,err:'',rej:0,lastFixAt:0,review:''}); gpsClearLines();
+  gpsHalt(); Object.assign(GPS,{key,on:true,paused:false,pts:[],dist:0,acc0:0,t0:Date.now(),splits:[],cur:null,st:'wait',stN:0,err:'',rej:0,lastFixAt:0,review:'',off:''}); gpsClearLines(); gpsPrime();
   gpsWatch(); GPS.iv=setInterval(gpsTick,1000); gpsWake();
   if(gpsHpo(key)&&S.runOpen!==key){ S.runOpen=key; render(); }
   try{ if(!(TM.key==='run'+key&&TM.on)){ const b=document.getElementById('tm-btn-run'+key); if(b) b.click(); } }catch(e){} // start the guided timer with the run
@@ -102,19 +116,20 @@ function gpsMount(){ const slot=document.getElementById('gps-map'); if(!slot) re
 function gpsPaceTxt(sec){ return sec==null||!isFinite(sec)||sec>1800?'–:––':fmtPace(sec,gpsU()); }
 function gpsSplitsHtml(splits,ms,m,u){ if(!splits.length) return ''; const U=u==='mi'?1609.344:1000; let h='<table class="gpssplits"><tr><th>'+(u==='mi'?'Mile':'Km')+'</th><th>Split</th><th>Total</th></tr>'; splits.forEach((t,i)=>{ h+=`<tr><td>${i+1}</td><td><b>${fmtDur(t-(i?splits[i-1]:0))}</b></td><td>${fmtDur(t)}</td></tr>`; }); const rem=m-splits.length*U; if(ms!=null&&rem>30){ const last=splits[splits.length-1]; h+=`<tr><td>+${(rem/U).toFixed(2)}</td><td>${fmtDur(ms-last)}</td><td>${fmtDur(ms)}</td></tr>`; } return h+'</table>'; }
 function gpsBanner(){ const t=gpsTarget(), s=GPS.paused?'paused':GPS.st; const big={ok:'ON PACE',slow:'▲ SPEED UP',fast:'▼ SLOW DOWN',free:t&&t.rec?'NO PACE TARGET':'TRACKING',wait:GPS.pts.length?'…':'FINDING GPS',paused:'PAUSED'}[s]; return {s,big,sub:GPS.err||(t?t.label:'')}; }
-const GPS_NOTE='<div class="gpswarn"><b>This is a web app, not a native app.</b> GPS only works while the screen is on and this app is open in front. It cannot track in the background — if you lock the phone or switch apps, tracking stops until you come back. <b>Your routes and run history are stored only on this phone</b> — nothing is uploaded. (Only the map background is downloaded, from OpenStreetMap.)</div>';
+const GPS_BG=!!(window.HPO_NATIVE&&window.HPONative&&HPONative.runStart);
+const GPS_NOTE=GPS_BG?'<div class="gpswarn"><b>Installed app: tracking keeps going with the screen off.</b> Lock the phone or put it in your pocket and the run, the guided timer and the pace cues carry on. Leave the app open in the background until you finish (do not swipe it away). <b>Your routes and run history are stored only on this phone</b> — nothing is uploaded. (Only the map background is downloaded, from OpenStreetMap.)</div>':'<div class="gpswarn"><b>This is a web app, not a native app.</b> GPS only works while the screen is on and this app is open in front. It cannot track in the background — if you lock the phone or switch apps, tracking stops until you come back. <b>Your routes and run history are stored only on this phone</b> — nothing is uploaded. (Only the map background is downloaded, from OpenStreetMap.)</div>';
 function gpsWidget(key,x){ const u=gpsU(key), live=GPS.key===key&&GPS.on; x=x||{};
   if(!live&&GPS.on) return `<div class="gpsw"><p class="gpsnote" style="margin:0">A GPS run is being tracked on another session — finish or discard that one first.</p></div>`;
   if(!live){ const stash=gpsStashed(key); let h='';
     if(stash) h+=`<div class="gpsw"><div class="gpsban paused"><b>UNFINISHED GPS RUN</b><span>${(stash.dist/gpsUnitM(key)).toFixed(2)} ${u} · ${fmtDur(stash.ms)} — the app was closed mid-run</span></div><div class="row" style="margin-top:8px"><button class="btn done" style="margin:0;flex:1" onclick="gpsRecover('${key}','resume')">Resume</button><button class="btn ghost" onclick="gpsRecover('${key}','save')">Save it</button><button class="btn ghost" onclick="gpsRecover('${key}','drop')">Discard</button></div></div>`;
     else if(x.gps){ const g=x.gps, U=g.u==='mi'?1609.344:1000; h+=`<div class="gpsw"><div class="gpsgrid"><div><span>Distance</span><b>${(g.m/U).toFixed(2)}</b><i>${g.u}</i></div><div><span>Time</span><b>${fmtDur(g.ms)}</b></div><div><span>Avg pace</span><b>${fmtPace(g.ms/1000/(g.m/1000),g.u)}</b><i>/${g.u}</i></div><div><span>5K estimate</span><b>${g.est5k?fmtClock(g.est5k):'–'}</b></div></div><div class="gpsslot" id="gps-map" data-review="${key}"></div><div class="gpskey"><i style="background:${GPS_COL.ok}"></i>on pace<i style="background:${GPS_COL.slow}"></i>too slow<i style="background:${GPS_COL.fast}"></i>too fast<i style="background:${GPS_COL.free}"></i>no target</div>${GPS_NOTE}${gpsSplitsHtml(g.splits||[],g.ms,g.m,g.u)}<div class="row" style="margin-top:8px"><button class="btn ghost" onclick="if(confirm('Track this run again? Saving the new one replaces this track.'))gpsStart('${key}')">Run it again with GPS</button><button class="btn ghost" onclick="gpsRemove('${key}')">Remove track</button></div></div>`; }
-    else h+=`<div class="gpsw"><div class="gpsslot" id="gps-map"></div><button class="btn done" style="margin:8px 0 0" onclick="gpsStart('${key}')">▶ Start GPS run</button><p class="gpsnote">Tracks distance, pace and your route, and starts the guided timer.</p>${GPS_NOTE}</div>`;
+    else h+=`<div class="gpsw"><div class="gpsslot" id="gps-map"></div><button class="btn done" style="margin:8px 0 0" onclick="gpsStart('${key}')">▶ Start GPS run</button><p class="gpsnote">Tracks distance, pace and your route, and starts the guided timer.</p>${gpsCueHtml()}${GPS_NOTE}</div>`;
     return h; }
   const b=gpsBanner();
   return `<div class="gpsw live"><div class="gpsban ${b.s}" id="gps-ban"><b id="gps-big">${b.big}</b><span id="gps-sub">${esc(b.sub)}</span></div>
    <div class="gpsnow"><span>Pace now</span><b id="gps-cur">${gpsPaceTxt(GPS.cur)}</b><i>/${u}</i></div>
    <div class="gpsgrid"><div><span>Distance</span><b id="gps-dist">${(GPS.dist/gpsUnitM()).toFixed(2)}</b><i>${u}</i></div><div><span>Time</span><b id="gps-time">${fmtDur(gpsEl())}</b></div><div><span>Avg pace</span><b id="gps-avg">–:––</b><i>/${u}</i></div><div><span>5K estimate</span><b id="gps-est">–</b></div></div>
-   <div class="gpsslot" id="gps-map"></div><div class="gpskey"><i style="background:${GPS_COL.ok}"></i>on pace<i style="background:${GPS_COL.slow}"></i>speed up<i style="background:${GPS_COL.fast}"></i>slow down<span id="gps-acc"></span></div>${GPS_NOTE}
+   <div class="gpsslot" id="gps-map"></div><div class="gpskey"><i style="background:${GPS_COL.ok}"></i>on pace<i style="background:${GPS_COL.slow}"></i>speed up<i style="background:${GPS_COL.fast}"></i>slow down<span id="gps-acc"></span></div>${gpsCueHtml()}${GPS_NOTE}
    <div id="gps-splits">${gpsSplitsHtml(GPS.splits,null,GPS.dist,u)}</div>
    <div class="row" style="margin-top:8px;flex-wrap:nowrap"><button class="btn" style="margin:0;flex:1" onclick="gpsPause()">${GPS.paused?'Resume':'Pause'}</button><button class="btn done" style="margin:0;flex:1" onclick="gpsFinish()">Finish &amp; save</button></div><button class="gpsdrop" onclick="gpsDiscard()">Discard this GPS run</button></div>`; }
 function gpsPaint(){ const ban=document.getElementById('gps-ban'); if(!ban) return; const set=(id,v)=>{ const e=document.getElementById(id); if(e&&e.textContent!==v) e.textContent=v; }; const b=gpsBanner(); ban.className='gpsban '+b.s; set('gps-big',b.big); set('gps-sub',b.sub);

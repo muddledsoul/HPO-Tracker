@@ -7,12 +7,16 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -39,12 +43,15 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -60,6 +67,10 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://" + HOST + "/www/index.html";
     private static final int REQ_FILE = 11;
     private static final int REQ_LOCATION = 12;
+    private static final int REQ_RUN = 13;
+    private static final int REQ_NOTIFY = 14;
+
+    private static volatile MainActivity current;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -67,10 +78,28 @@ public class MainActivity extends Activity {
     private File cameraFile;
     private GeolocationPermissions.Callback geoCallback;
     private String geoOrigin;
+    private Updater updater;
+    private Sound sound;
+
+    /** Run a line of script in the page, from any thread. Used by the run service and the updater. */
+    static void js(final String code) {
+        final MainActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(() -> {
+            try {
+                if (a.web != null) a.web.evaluateJavascript(code, null);
+            } catch (Exception ignored) {
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        current = this;
+        updater = new Updater(this);
+        sound = new Sound(this);
+        sound.warm();
 
         // Draw edge to edge on every Android version, then pad the page by the system bars and keyboard.
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -102,9 +131,12 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+        // Keep the page's process at full priority when the screen is off, so a tracked run keeps running.
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
 
+        final WebViewAssetLoader.AssetsPathHandler packed = new WebViewAssetLoader.AssetsPathHandler(this);
         final WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
-                .addPathHandler("/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/www/", path -> serve(packed, path))
                 .build();
 
         web.setWebViewClient(new WebViewClient() {
@@ -198,11 +230,117 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (current == this) current = null;
+        try {
+            stopService(new Intent(this, RunService.class)); // no page left to deliver a run to
+        } catch (Exception ignored) {
+        }
+        if (sound != null) sound.shutdown();
         if (web != null) {
             web.removeJavascriptInterface("HPONative");
             web.destroy();
+            web = null;
         }
         super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- serving the app's pages
+
+    /**
+     * Pages come from the newest downloaded update if there is one, otherwise from the copy packed
+     * in the APK. Either way the address is the same, so the logged data is the same.
+     */
+    private WebResourceResponse serve(WebViewAssetLoader.AssetsPathHandler packed, String path) {
+        File dir = updater.activeDir();
+        if (dir == null) return packed.handle("www/" + path);
+        try {
+            File f = new File(dir, path).getCanonicalFile();
+            if (f.getPath().startsWith(dir.getCanonicalPath() + File.separator) && f.isFile()) {
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Cache-Control", "no-store");
+                String mime = mimeOf(path);
+                boolean text = mime.startsWith("text/") || mime.equals("application/json");
+                return new WebResourceResponse(mime, text ? "utf-8" : null, 200, "OK", headers, new FileInputStream(f));
+            }
+        } catch (Exception ignored) {
+        }
+        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found",
+                new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
+    }
+
+    private static String mimeOf(String path) {
+        String p = path.toLowerCase(java.util.Locale.US);
+        if (p.endsWith(".html")) return "text/html";
+        if (p.endsWith(".js")) return "text/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".woff2")) return "font/woff2";
+        if (p.endsWith(".txt")) return "text/plain";
+        return "application/octet-stream";
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    void installApk(File apk) {
+        final Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", apk);
+        final Intent i = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        runOnUiThread(() -> {
+            try {
+                startActivity(i);
+            } catch (Exception e) {
+                toast("Could not open the installer");
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- GPS runs with the screen off
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void beginRun() {
+        if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            List<String> ask = new ArrayList<>();
+            ask.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            ask.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+                ask.add(Manifest.permission.POST_NOTIFICATIONS);
+            }
+            requestPermissions(ask.toArray(new String[0]), REQ_RUN);
+            return;
+        }
+        SharedPreferences p = getSharedPreferences("hpo_run", 0);
+        if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS) && !p.getBoolean("askedNotify", false)) {
+            p.edit().putBoolean("askedNotify", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        }
+        startRun();
+    }
+
+    private void startRun() {
+        try {
+            startForegroundService(new Intent(this, RunService.class));
+        } catch (Exception e) {
+            js("window.hpoFixErr&&hpoFixErr(2)");
+            return;
+        }
+        // Some phones put background apps to sleep. Ask once to be left alone during runs.
+        try {
+            SharedPreferences p = getSharedPreferences("hpo_run", 0);
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (!p.getBoolean("askedBattery", false) && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                p.edit().putBoolean("askedBattery", true).apply();
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName())));
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     // ---------------------------------------------------------------- location
@@ -219,6 +357,10 @@ public class MainActivity extends Activity {
             geoCallback.invoke(geoOrigin, hasLocation(), false);
             geoCallback = null;
             geoOrigin = null;
+        }
+        if (requestCode == REQ_RUN) {
+            if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) startRun();
+            else js("window.hpoFixErr&&hpoFixErr(1)");
         }
     }
 
@@ -421,6 +563,63 @@ public class MainActivity extends Activity {
                 toast("Could not save the file");
                 return false;
             }
+        }
+
+        /** Start tracking a run in the background service. Permission prompts, if needed, come first. */
+        @JavascriptInterface
+        public boolean runStart() {
+            runOnUiThread(MainActivity.this::beginRun);
+            return true;
+        }
+
+        @JavascriptInterface
+        public void runStop() {
+            runOnUiThread(() -> {
+                try {
+                    stopService(new Intent(MainActivity.this, RunService.class));
+                } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void runNote(String text) {
+            RunService.note(text);
+        }
+
+        /** Speak a cue with the phone's voice. False means there is no voice, so the page should beep. */
+        @JavascriptInterface
+        public boolean say(String text) {
+            return sound.say(text);
+        }
+
+        @JavascriptInterface
+        public void tone(double freq, int ms, int delayMs, double vol) {
+            sound.tone(freq, ms, delayMs, vol);
+        }
+
+        @JavascriptInterface
+        public void bootOk() {
+            updater.bootOk();
+        }
+
+        @JavascriptInterface
+        public void updateCheck() {
+            updater.check();
+        }
+
+        @JavascriptInterface
+        public void updateApply(String kind) {
+            updater.apply(kind);
+        }
+
+        /** Reload the page after an update was unpacked, so the new copy is the one running. */
+        @JavascriptInterface
+        public void updateRestart() {
+            runOnUiThread(() -> {
+                web.clearCache(true);
+                web.loadUrl(START_URL);
+            });
         }
 
         @JavascriptInterface

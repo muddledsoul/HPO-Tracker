@@ -19,6 +19,9 @@ android {
         targetSdk 35
         versionCode((System.getenv('HPO_VERSION_CODE') ?: '1') as int)
         versionName appVersion
+        // Identifies this build of the Android shell. The updater compares it with the published one:
+        // same shell means only the pages changed and no reinstall is needed.
+        buildConfigField 'String', 'SHELL_ID', "\"${System.getenv('HPO_SHELL') ?: 'dev'}\""
     }
 
     signingConfigs {
@@ -41,6 +44,10 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig true
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -60,7 +67,7 @@ android {
 
 def copyWeb = tasks.register('copyWeb', Copy) {
     from(webRoot) {
-        include 'index.html', '*.js', 'manifest.json', 'icon.png', 'lib/**'
+        include 'index.html', '*.js', 'manifest.json', 'icon.png', 'lib/**', 'build.json'
         exclude 'sw.js' // the service worker is only for the browser version
     }
     into layout.buildDirectory.dir('webassets/www')

@@ -54,6 +54,16 @@ jobs:
             echo "::warning title=Test build::No signing key is set, so this APK is a test build and is not published."
           fi
 
+      - name: Build info
+        run: |
+          VERSION=$(grep -o "APP_VERSION='[0-9.]*'" index.html | grep -o "[0-9.]*")
+          # The shell id is the fingerprint of android/. If it is unchanged between two builds, only the
+          # pages changed and installed apps can update without a reinstall.
+          SHELL=$(git rev-parse HEAD:android | cut -c1-12)
+          echo "HPO_SHELL=$SHELL" >> "$GITHUB_ENV"
+          printf '{"version":"%s","build":%s,"shell":"%s"}\n' "$VERSION" "${{ github.run_number }}" "$SHELL" > build.json
+          cat build.json
+
       - name: Build
         env:
           HPO_KEYSTORE_PASSWORD: ${{ secrets.HPO_KEYSTORE_PASSWORD }}
@@ -76,11 +86,23 @@ jobs:
           "$BT/apksigner" verify --print-certs HPO-Tracker.apk | tee certs.txt
           "$BT/aapt2" dump badging HPO-Tracker.apk | grep -E "^package|^sdkVersion|^targetSdkVersion|uses-permission" | tee badging.txt
           WEB=$(unzip -l HPO-Tracker.apk | grep -c " assets/www/")
-          for f in index.html native.js gps.js horsemen.js leopard.js noexcuses.js knees.js run.js lib/leaflet.js lib/jspdf.umd.min.js lib/fonts.css; do
+          for f in index.html build.json native.js gps.js horsemen.js leopard.js noexcuses.js knees.js run.js lib/leaflet.js lib/jspdf.umd.min.js lib/fonts.css; do
             unzip -l HPO-Tracker.apk | grep -q " assets/www/$f$" || { echo "::error title=APK::missing assets/www/$f"; exit 1; }
           done
           if unzip -l HPO-Tracker.apk | grep -q " assets/www/sw.js$"; then echo "::error title=APK::sw.js should not be packed"; exit 1; fi
           SIZE=$(stat -c %s HPO-Tracker.apk)
+          # The same pages as one zip, plus update.json describing this build, for Check for update in the app.
+          rm -f web.zip
+          zip -q -r -X web.zip index.html ./*.js manifest.json icon.png lib build.json -x './sw.js'
+          unzip -l web.zip | grep -q " sw.js$" && { echo "::error title=Update::sw.js should not be in web.zip"; exit 1; }
+          PACKED=$(unzip -l HPO-Tracker.apk | grep " assets/www/" | grep -vc "/$" || true)
+          ZIPPED=$(unzip -l web.zip | awk 'NR>3 && $4!="" && $4!~/\/$/ && $1 ~ /^[0-9]+$/' | grep -vc "^$" || true)
+          printf '{"version":"%s","build":%s,"shell":"%s","web":{"sha256":"%s","size":%s},"apk":{"sha256":"%s","size":%s}}\n' \
+            "$VERSION" "${{ github.run_number }}" "$HPO_SHELL" \
+            "$(sha256sum web.zip | cut -d' ' -f1)" "$(stat -c %s web.zip)" \
+            "$(sha256sum HPO-Tracker.apk | cut -d' ' -f1)" "$SIZE" > update.json
+          cat update.json
+          echo "::notice title=Update::shell $HPO_SHELL, web.zip $(stat -c %s web.zip) bytes with $ZIPPED files (APK packs $PACKED)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "::notice title=APK::version $VERSION, build ${{ github.run_number }}, $SIZE bytes, $WEB web files packed"
           echo "::notice title=Signer::$(grep -m1 'certificate DN' certs.txt) | $(grep -m1 'SHA-256' certs.txt)"
@@ -97,10 +119,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="Version ${{ steps.apk.outputs.version }}, build ${{ github.run_number }}. Download HPO-Tracker.apk on the phone and open it to install. Installing over an older copy keeps your logged data."
+          NOTES="Version ${{ steps.apk.outputs.version }}, build ${{ github.run_number }}. Download HPO-Tracker.apk on the phone and open it to install. Installing over an older copy keeps your logged data. After that, Check for update in the app (More) pulls new versions from here; web.zip and update.json are what it reads."
+          # update.json goes up last, so an app never sees a description of files that are not there yet
           if gh release view apk >/dev/null 2>&1; then
-            gh release upload apk HPO-Tracker.apk --clobber
+            gh release upload apk HPO-Tracker.apk web.zip --clobber
+            gh release upload apk update.json --clobber
             gh release edit apk --title "HPO Tracker for Android ${{ steps.apk.outputs.version }}" --notes "$NOTES"
           else
-            gh release create apk HPO-Tracker.apk --title "HPO Tracker for Android ${{ steps.apk.outputs.version }}" --notes "$NOTES"
+            gh release create apk HPO-Tracker.apk web.zip update.json --title "HPO Tracker for Android ${{ steps.apk.outputs.version }}" --notes "$NOTES"
           fi

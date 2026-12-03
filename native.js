@@ -2,7 +2,8 @@
    Inside the Android app the phone injects window.HPONative before this runs. In a browser it is
    absent and this file does nothing, so the web version behaves exactly as before.
    What it does in the app: file saves go to Downloads, "Send PDF" opens the Android share sheet,
-   report preview opens in its own screen, and the GPS screen-awake request is honoured natively. */
+   report preview opens in its own screen, the GPS screen-awake request is honoured natively, and GPS
+   runs are tracked by a phone-side service so they keep recording with the screen off. */
 (function(){
   var N=window.HPONative; if(!N) return;
   window.HPO_NATIVE=true;
@@ -51,4 +52,21 @@
       release:async function(){ if(s.released) return; s.released=true; N.keepAwake(false); ls.forEach(function(f){ try{ f({type:'release'}); }catch(e){} }); }};
     return s;
   }});
+
+  // GPS runs: the phone tracks in a background service so the route keeps recording with the screen off.
+  // The app's own code is unchanged: it still calls watchPosition, and the fixes arrive from the service.
+  if(N.runStart&&navigator.geolocation){
+    var geo=navigator.geolocation, watch0=geo.watchPosition.bind(geo), clear0=geo.clearWatch.bind(geo), onFix=null, onErr=null;
+    window.hpoFix=function(p){ if(onFix) onFix({coords:{latitude:p.la,longitude:p.lo,accuracy:p.ac,altitude:p.al,altitudeAccuracy:null,heading:null,speed:p.sp},timestamp:p.t,hpoT:p.t}); };
+    window.hpoFixErr=function(code){ if(onErr) onErr({code:code,message:''}); };
+    geo.watchPosition=function(ok,err,opt){
+      var started=false; try{ started=!!N.runStart(); }catch(e){}
+      if(!started) return watch0(ok,err,opt);
+      onFix=ok; onErr=err||null; window.HPO_RUN=true; return 'hpo-native';
+    };
+    geo.clearWatch=function(id){
+      if(id==='hpo-native'){ onFix=onErr=null; window.HPO_RUN=false; try{ N.runStop(); }catch(e){} return; }
+      return clear0(id);
+    };
+  }
 })();
